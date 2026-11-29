@@ -9,11 +9,16 @@ import {
   changeDelta,
   changeText,
   consultHistory,
+  getBackendStatus,
+  hasGameBridge,
+  hasLocalBackend,
   historicalYear,
   isGoodChange,
   request,
   requestId,
+  retryBackendDownload,
   signedNumberText,
+  subscribeBackendStatus,
   valueText,
 } from './game'
 import type {
@@ -24,6 +29,7 @@ import type {
   Decree,
   Game,
   GameSummary,
+  LocalBackendStatus,
 } from './game'
 import emblem from '../icon.svg'
 
@@ -41,7 +47,17 @@ const CONSULT_PRESETS = [
   { short: '隐忧与建议', text: '当前国势有何隐忧与施政建议？' },
   { short: '粮仓与供需', text: '最近粮食与仓储怎样变化？' },
   { short: '田制与政体', text: '现行田制、政体与赋税如何？' },
+  { short: '历朝得失', text: '回顾历朝施政得失与关键转折' },
 ]
+
+interface ConsultLogItem {
+  id: string
+  turn: number
+  year: number
+  question: string
+  answer: string
+  source: 'model' | 'local'
+}
 
 const LABOR_COLORS: Record<string, string> = {
   自由民: '#3c6e57',
@@ -63,18 +79,27 @@ const moreDecrees = ref(false)
 const domainFilter = ref('all')
 const showDeepPanel = ref(true)
 const showAllChanges = ref(false)
+const showDeltaDetail = ref(false)
+const archiveFilter = ref<'all' | 'major' | 'unlocks'>('all')
+const archiveShowDeltas = ref(true)
 const confirmingDelete = ref<string | null>(null)
 const lockedHint = ref('')
 const draft = ref('')
+const historianDraft = ref('')
 const authoring = ref<'decree' | 'consult'>('decree')
 const busy = ref(false)
 const connected = ref(false)
-const hasBridge = typeof window.wanxiang?.gameRequest === 'function'
+const hasBridge = hasGameBridge()
+const hasManagedBackend = hasLocalBackend()
+const backendStatus = ref<LocalBackendStatus | null>(null)
 const loading = ref(true)
 const error = ref('')
 const clarification = ref('')
 const reply = ref('')
+const lastConsultQuestion = ref('')
+const consultLogs = reactive(new Map<string, ConsultLogItem[]>())
 const inputEl = ref<HTMLTextAreaElement | null>(null)
+const chronicleScrollEl = ref<HTMLElement | null>(null)
 const settledPulse = ref(false)
 let pulseTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -85,6 +110,28 @@ const visibleChanges = computed(() => {
   return list.slice(0, 8)
 })
 const entries = computed(() => [...(game.value?.history ?? [])].reverse())
+const priorChronicles = computed(() => entries.value.slice(1, 4))
+const filteredArchiveEntries = computed(() => {
+  if (archiveFilter.value === 'unlocks') {
+    return entries.value.filter(entry => (entry.unlocks?.length ?? 0) > 0)
+  }
+  if (archiveFilter.value === 'major') {
+    return entries.value.filter(
+      entry =>
+        entry.turn === 0 ||
+        (entry.unlocks?.length ?? 0) > 0 ||
+        Boolean(
+          entry.outcomes?.some(o => o.tier === 'great' || o.tier === 'disaster')
+        ) ||
+        entry.changes.length >= 6
+    )
+  }
+  return entries.value
+})
+const currentConsultLogs = computed<ConsultLogItem[]>(() => {
+  if (!game.value) return []
+  return [...(consultLogs.get(game.value.gameId) ?? [])].reverse()
+})
 
 const activeDecrees = computed<Decree[]>(() => {
   return game.value?.availableDecrees?.length
@@ -155,6 +202,36 @@ const modeBadge = computed(() => {
   return '本机单人 · 28 项国策'
 })
 
+const isUnsupportedPlatform = computed(
+  () => backendStatus.value?.state === 'unsupported_platform'
+)
+const isBackendInstalling = computed(() => {
+  const st = backendStatus.value?.state
+  return st === 'preparing' || st === 'downloading' || st === 'verifying'
+})
+const downloadProgress = computed<{ percent: number | null; label: string } | null>(() => {
+  const st = backendStatus.value
+  if (!st || st.state !== 'downloading') return null
+  const total = st.total ?? 0
+  const received = st.received ?? 0
+  if (total <= 0) {
+    return { percent: null, label: '正在下载本机推演引擎…' }
+  }
+  const pct = Math.min(100, Math.max(0, Math.round((received / total) * 100)))
+  const recvMb = (received / (1024 * 1024)).toFixed(1)
+  const totalMb = (total / (1024 * 1024)).toFixed(1)
+  return {
+    percent: pct,
+    label: `正在下载本机推演引擎（${recvMb} / ${totalMb} MB · ${pct}%）`,
+  }
+})
+const backendPhaseLabel = computed(() => {
+  if (downloadProgress.value) return downloadProgress.value.label
+  if (backendStatus.value?.state === 'verifying') return '正在校验引擎摘要与完整性…'
+  if (backendStatus.value?.state === 'preparing') return '正在准备本机推演引擎…'
+  return ''
+})
+
 const pendingTurns = reactive(
   new Map<string, { gameId: string; turn: number; text: string; key: string }>()
 )
@@ -163,6 +240,7 @@ const pendingTurn = computed(() =>
 )
 let pendingNew: { id: string; key: string } | undefined
 let unsubscribe: (() => void) | undefined
+let unsubscribeBackend: (() => void) | undefined
 let mounted = true
 
 function explainError(e: unknown) {
@@ -256,6 +334,15 @@ async function boot() {
   loading.value = true
   error.value = ''
   try {
+    if (hasManagedBackend) {
+      const currentStatus = await getBackendStatus()
+      if (!mounted) return
+      if (currentStatus) backendStatus.value = currentStatus
+      if (currentStatus?.state === 'unsupported_platform') {
+        connected.value = false
+        return
+      }
+    }
     const [catalogData, list] = await Promise.all([
       request<Catalog>('catalog'),
       request<{ games: GameSummary[] }>('list'),
@@ -271,6 +358,28 @@ async function boot() {
   } finally {
     loading.value = false
   }
+}
+
+async function retryBackend() {
+  if (loading.value) return
+  loading.value = true
+  error.value = ''
+  try {
+    const status = await retryBackendDownload()
+    if (!mounted) return
+    if (status) backendStatus.value = status
+    if (status?.state === 'unsupported_platform') {
+      loading.value = false
+      connected.value = false
+      return
+    }
+  } catch (e) {
+    error.value = explainError(e)
+    loading.value = false
+    connected.value = false
+    return
+  }
+  await boot()
 }
 
 async function toggleMode() {
@@ -333,6 +442,7 @@ async function removeSave(id: string) {
     })
     saves.value = res.games
     pendingTurns.delete(id)
+    consultLogs.delete(id)
     if (game.value?.gameId === id) {
       game.value = null
       library.value = true
@@ -450,6 +560,63 @@ function publish() {
   window.wanxiang?.publishContext?.(context)
 }
 watch([game, library, saves], publish)
+watch(
+  () => [game.value?.turn, reply.value],
+  () => {
+    chronicleScrollEl.value?.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+)
+
+async function askHistorian(
+  rawQuestion: string,
+  clearCourtComposer = false
+): Promise<boolean> {
+  const active = game.value
+  const q = rawQuestion.trim().slice(0, 500)
+  if (!active || busy.value || library.value || !q) return false
+  error.value = ''
+  clarification.value = ''
+  lockedHint.value = ''
+  busy.value = true
+  let answer = ''
+  let source: 'model' | 'local' = 'local'
+  try {
+    const res = await request<ConsultResponse>('consult', {
+      gameId: active.gameId,
+      question: q,
+    })
+    answer = res.answer
+    source = res.source
+  } catch {
+    answer = consultHistory(q, active)
+    source = 'local'
+  } finally {
+    busy.value = false
+  }
+  if (!mounted) return false
+  reply.value = answer
+  lastConsultQuestion.value = q
+  const existing = consultLogs.get(active.gameId) ?? []
+  const next = [
+    ...existing.slice(-19),
+    {
+      id: requestId(),
+      turn: active.turn,
+      year: active.year,
+      question: q,
+      answer,
+      source,
+    },
+  ]
+  consultLogs.set(active.gameId, next)
+  historianDraft.value = ''
+  if (clearCourtComposer) {
+    draft.value = ''
+    openComposer.value = false
+  }
+  if (activeTab.value === 'tree') activeTab.value = 'court'
+  return true
+}
 
 async function submit(text: string, mode = authoring.value): Promise<boolean> {
   const active = game.value,
@@ -459,22 +626,7 @@ async function submit(text: string, mode = authoring.value): Promise<boolean> {
   clarification.value = ''
   lockedHint.value = ''
   if (mode === 'consult') {
-    busy.value = true
-    try {
-      const res = await request<ConsultResponse>('consult', {
-        gameId: active.gameId,
-        question: value.slice(0, 500),
-      })
-      reply.value = res.answer
-    } catch {
-      reply.value = consultHistory(value, active)
-    } finally {
-      busy.value = false
-    }
-    draft.value = ''
-    openComposer.value = false
-    activeTab.value = 'court'
-    return true
+    return askHistorian(value, true)
   }
   if (active.status === 'game_over') {
     error.value = '此局已终，可进入国史查看记录。'
@@ -560,6 +712,9 @@ async function reconcile() {
 }
 
 onMounted(() => {
+  unsubscribeBackend = subscribeBackendStatus(next => {
+    backendStatus.value = next
+  })
   unsubscribe = window.wanxiang?.onCommand?.(command => {
     if (command.type === 'navigate') {
       if (busy.value) return false
@@ -592,17 +747,44 @@ onMounted(() => {
 onUnmounted(() => {
   mounted = false
   clearTimeout(pulseTimer)
+  unsubscribeBackend?.()
   unsubscribe?.()
 })
 </script>
 
 <template>
   <main class="ledger" :class="{ settling: settledPulse }">
-    <header class="mast">
-      <div class="identity">
-        <img :src="emblem" alt="" width="30" height="30" />
+    <header class="mast" :class="{ 'in-game': game && !library }">
+      <div v-if="library || !game" class="identity">
+        <img :src="emblem" alt="" width="28" height="28" />
         <strong>文明灵</strong>
         <span>CivSim</span>
+      </div>
+      <div v-else class="mast-dynasty">
+        <img :src="emblem" alt="" width="22" height="22" class="mast-emblem" />
+        <h1 class="mast-game-title" data-testid="civsim-game-title">{{ game.name }}</h1>
+        <div class="turn-seal compact-seal">
+          <span>{{ game.turn === 0 ? '开国' : '纪年' }}</span>
+          <strong data-testid="civsim-turn">{{ game.turn }}</strong>
+        </div>
+        <p class="court-sub mast-sub">
+          <span>{{ getCivTemplate(game.templateId)?.region }}</span>
+          <i>·</i>
+          <span>{{ historicalYear(game.year) }}</span>
+          <template v-if="game.panel">
+            <i>·</i>
+            <span :class="{ shifted: game.panel.structure.landSystemBefore }">
+              {{ game.panel.structure.landSystem }}
+              <em v-if="game.panel.structure.landSystemBefore" class="shift-tag">
+                原：{{ game.panel.structure.landSystemBefore }}
+              </em>
+            </span>
+            <i>·</i>
+            <span :class="{ shifted: game.panel.structure.polityBefore }">
+              {{ game.panel.structure.polity }}
+            </span>
+          </template>
+        </p>
       </div>
       <div class="mast-right">
         <button
@@ -644,7 +826,7 @@ onUnmounted(() => {
             :aria-pressed="activeTab === 'archive'"
             @click="activeTab = 'archive'"
           >
-            国史 ({{ game.history.length }})
+            史馆 ({{ game.history.length }})
           </button>
           <button
             type="button"
@@ -652,7 +834,7 @@ onUnmounted(() => {
             :disabled="busy"
             @click="openLibrary"
           >
-            文明与存档 <span aria-hidden="true">↗</span>
+            存档 <span aria-hidden="true">↗</span>
           </button>
         </div>
       </div>
@@ -698,10 +880,40 @@ onUnmounted(() => {
           <p v-if="!hasBridge" class="notice">
             当前为预览。请在已连接本机游戏服务的万相内打开。
           </p>
-          <p v-if="loading" class="notice" role="status">正在读取本机存档…</p>
+          <p
+            v-else-if="isUnsupportedPlatform"
+            class="notice"
+            data-testid="civsim-unsupported-platform"
+          >
+            当前设备架构暂未提供本机推演引擎包（目前已支持 macOS Apple Silicon）。
+          </p>
+          <div
+            v-else-if="isBackendInstalling"
+            class="notice engine-progress"
+            data-testid="civsim-backend-progress"
+            role="status"
+          >
+            <span>{{ backendPhaseLabel }}</span>
+            <div class="engine-progress-track" aria-hidden="true">
+              <div
+                class="engine-progress-fill"
+                :class="{ indeterminate: downloadProgress?.percent === null || !downloadProgress }"
+                :style="downloadProgress?.percent !== null && downloadProgress ? { width: downloadProgress.percent + '%' } : undefined"
+              />
+            </div>
+          </div>
+          <p v-else-if="loading" class="notice" role="status">正在读取本机存档…</p>
           <div v-if="error" class="notice error" role="alert">
             <span>{{ error }}</span>
-            <button v-if="!connected" type="button" @click="boot">重新连接</button>
+            <button
+              v-if="!connected && hasManagedBackend && backendStatus?.state === 'unavailable'"
+              type="button"
+              data-testid="civsim-retry-backend"
+              @click="retryBackend"
+            >
+              重试下载引擎
+            </button>
+            <button v-else-if="!connected" type="button" @click="boot">重新连接</button>
             <button
               v-else-if="catalog.mode === 'model' && catalog.canToggleModel"
               type="button"
@@ -773,36 +985,8 @@ onUnmounted(() => {
       </div>
     </section>
 
-    <!-- 二、朝堂与国史视图（整屏固定，绝不触发外层纵向滚动） -->
+    <!-- 二、朝堂与史馆视图（整屏固定，绝不触发外层纵向滚动） -->
     <section v-else class="court">
-      <header class="court-title">
-        <div class="court-heading">
-          <h1 data-testid="civsim-game-title">{{ game.name }}</h1>
-          <p class="court-sub">
-            <span>{{ getCivTemplate(game.templateId)?.region }}</span>
-            <i>·</i>
-            <span>{{ historicalYear(game.year) }}</span>
-            <template v-if="game.panel">
-              <i>·</i>
-              <span :class="{ shifted: game.panel.structure.landSystemBefore }">
-                {{ game.panel.structure.landSystem }}
-                <em v-if="game.panel.structure.landSystemBefore" class="shift-tag">
-                  原：{{ game.panel.structure.landSystemBefore }}
-                </em>
-              </span>
-              <i>·</i>
-              <span :class="{ shifted: game.panel.structure.polityBefore }">
-                {{ game.panel.structure.polity }}
-              </span>
-            </template>
-          </p>
-        </div>
-        <div class="turn-seal">
-          <span>{{ game.turn === 0 ? '开国' : '纪年' }}</span>
-          <strong data-testid="civsim-turn">{{ game.turn }}</strong>
-        </div>
-      </header>
-
       <p v-if="error" class="notice error compact-notice" role="alert">
         <span>{{ error }}</span>
         <span class="notice-actions">
@@ -825,7 +1009,7 @@ onUnmounted(() => {
       <div v-if="activeTab === 'court'" class="court-grid">
         <div class="court-left">
           <article class="chronicle" :class="{ condensed: moreDecrees }">
-            <div class="section-head">
+            <div class="section-head chronicle-head">
               <div class="chronicle-title-group">
                 <h2>史官记事</h2>
                 <div v-if="latest?.outcomes?.length" class="outcome-seals">
@@ -843,39 +1027,101 @@ onUnmounted(() => {
                   政令 · {{ latest.decree }}
                 </span>
               </div>
-              <small class="turn-caption">
-                {{ latest?.turn === 0 ? '开篇' : '第 ' + latest?.turn + ' 回合' }}
-                <template v-if="latest?.years"> · 历 {{ latest.years }} 载</template>
-              </small>
+              <div class="chronicle-meta-right">
+                <small class="turn-caption">
+                  {{ latest?.turn === 0 ? '开篇' : '第 ' + latest?.turn + ' 回合' }}
+                  <template v-if="latest?.years"> · 历 {{ latest.years }} 载</template>
+                </small>
+                <button
+                  v-if="entries.length > 1"
+                  type="button"
+                  class="chronicle-archive-link"
+                  @click="activeTab = 'archive'"
+                >
+                  全卷 ({{ entries.length }}) →
+                </button>
+              </div>
             </div>
 
-            <p data-testid="civsim-narrative" class="narrative">
-              {{ latest?.narrative || '尚无记载。' }}
-            </p>
+            <div ref="chronicleScrollEl" class="chronicle-scroll">
+              <div class="current-era-block">
+                <p data-testid="civsim-narrative" class="narrative">
+                  {{ latest?.narrative || '尚无记载。' }}
+                </p>
 
-            <!-- 本回合新突破：点击直达天工·典章图谱对应节点 -->
-            <div
-              v-if="game.progression?.recentUnlocks.length && !moreDecrees"
-              class="unlock-strip"
-              data-testid="civsim-unlock-strip"
-            >
-              <button
-                v-for="unlock in game.progression.recentUnlocks"
-                :key="unlock.id"
-                type="button"
-                class="unlock-chip"
-                @click="openTechTree(unlock.targetNodeId)"
+                <!-- 本回合新突破：点击直达天工·典章图谱对应节点 -->
+                <div
+                  v-if="game.progression?.recentUnlocks.length && !moreDecrees"
+                  class="unlock-strip"
+                  data-testid="civsim-unlock-strip"
+                >
+                  <button
+                    v-for="unlock in game.progression.recentUnlocks"
+                    :key="unlock.id"
+                    type="button"
+                    class="unlock-chip"
+                    @click="openTechTree(unlock.targetNodeId)"
+                  >
+                    <ArtifactArt :art="unlock.art" :kind="unlock.kind" :size="28" />
+                    <span class="unlock-text">
+                      <em>{{ unlock.kindLabel }} · {{ unlock.branchName }}</em>
+                      <strong>{{ unlock.name }}</strong>
+                    </span>
+                    <i aria-hidden="true">展阅 →</i>
+                  </button>
+                </div>
+              </div>
+
+              <!-- 随朝史官奏对 / 朱批（收纳于书卷内，随时可收起或进史馆续问） -->
+              <div
+                v-if="reply && !moreDecrees"
+                class="notice reply-box scroll-annotation"
+                data-testid="civsim-answer"
+                role="status"
               >
-                <ArtifactArt :art="unlock.art" :kind="unlock.kind" :size="28" />
-                <span class="unlock-text">
-                  <em>{{ unlock.kindLabel }} · {{ unlock.branchName }}</em>
-                  <strong>{{ unlock.name }}</strong>
-                </span>
-                <i aria-hidden="true">展阅 →</i>
-              </button>
+                <div class="reply-head">
+                  <div class="reply-title">
+                    <strong>史臣奏对</strong>
+                    <small v-if="lastConsultQuestion">「{{ lastConsultQuestion }}」</small>
+                  </div>
+                  <div class="reply-actions">
+                    <button type="button" class="muted-link" @click="activeTab = 'archive'">
+                      史馆复盘 ({{ currentConsultLogs.length }}) →
+                    </button>
+                    <button type="button" class="muted-link" @click="reply = ''">收起</button>
+                  </div>
+                </div>
+                <div class="reply-text">{{ reply }}</div>
+              </div>
+
+              <!-- 前朝余韵（近 3 轮纪要）或开局立极 -->
+              <template v-if="!moreDecrees">
+                <div v-if="priorChronicles.length" class="prior-eras" data-testid="civsim-prior-eras">
+                  <div class="prior-eras-head">
+                    <span>前朝余韵</span>
+                    <small>近 {{ priorChronicles.length }} 轮实录纪要</small>
+                  </div>
+                  <div v-for="prev in priorChronicles" :key="prev.turn" class="prior-era-item">
+                    <div class="prior-era-meta">
+                      <span>{{ historicalYear(prev.year) }} · {{ prev.turn === 0 ? '开国' : '第 ' + prev.turn + ' 回合' }}</span>
+                      <em v-if="prev.decree">{{ prev.decree }}</em>
+                    </div>
+                    <p>{{ prev.narrative }}</p>
+                  </div>
+                </div>
+                <div v-else class="founding-epigraph">
+                  <div class="prior-eras-head">
+                    <span>肇基立极</span>
+                    <small>{{ getCivTemplate(game.templateId)?.era }}</small>
+                  </div>
+                  <p>
+                    {{ getCivTemplate(game.templateId)?.blurb }} 现行「{{ game.panel?.structure.landSystem }} · {{ game.panel?.structure.polity }}」，待君主颁下首道政令，随朝史官将逐载秉笔直书。
+                  </p>
+                </div>
+              </template>
             </div>
 
-            <!-- 本轮结算数值变动看板（默认完整展示前 8 项核心变动，不截半行；展开国策谱时折叠为单行摘要以腾出空间） -->
+            <!-- 本轮结算数值变动看板（贴随书卷下沿；默认精简一行胶囊条，按需切换前后对照或展开全部） -->
             <div
               v-if="latest?.changes.length"
               class="delta-board"
@@ -888,6 +1134,15 @@ onUnmounted(() => {
                 </span>
                 <div class="delta-head-actions">
                   <button
+                    v-if="!moreDecrees"
+                    type="button"
+                    class="delta-expand-btn"
+                    data-testid="civsim-delta-detail-toggle"
+                    @click="showDeltaDetail = !showDeltaDetail"
+                  >
+                    {{ showDeltaDetail ? '精简胶囊' : '前后明细' }}
+                  </button>
+                  <button
                     v-if="!moreDecrees && latest.changes.length > 8"
                     type="button"
                     class="delta-expand-btn"
@@ -898,12 +1153,21 @@ onUnmounted(() => {
                   <small v-else>绿为利好 · 红为示警</small>
                 </div>
               </div>
-              <div v-if="!moreDecrees" class="changes" :class="{ expanded: showAllChanges }">
+              <div
+                v-if="!moreDecrees"
+                class="changes"
+                :class="{
+                  expanded: showAllChanges,
+                  'compact-strip': !showDeltaDetail,
+                  'detail-grid': showDeltaDetail,
+                }"
+              >
                 <div
                   v-for="item in visibleChanges"
                   :key="game.turn + '-' + item.id"
                   class="delta-card"
-                  :class="isGoodChange(item) ? 'pos' : 'neg'"
+                  :class="[isGoodChange(item) ? 'pos' : 'neg', { compact: !showDeltaDetail }]"
+                  :title="`${item.label}：${valueText(item.before)} → ${valueText(item.after)}${item.unit}`"
                 >
                   <div class="delta-card-top">
                     <span class="delta-name">{{ item.label }}</span>
@@ -912,7 +1176,7 @@ onUnmounted(() => {
                       {{ changeText(item) }}
                     </strong>
                   </div>
-                  <div class="delta-route">
+                  <div v-if="showDeltaDetail" class="delta-route">
                     <span>{{ valueText(item.before) }}</span>
                     <i aria-hidden="true">→</i>
                     <b>{{ valueText(item.after) }}{{ item.unit }}</b>
@@ -922,8 +1186,8 @@ onUnmounted(() => {
             </div>
           </article>
 
-          <!-- 施政与问史工作台（共享受限高度，展开国策谱或拟诏绝不撑长页面） -->
-          <div class="orders">
+          <!-- 施政与问史工作台（展开国策谱时接管剩余高度，常态紧凑贴随史官区） -->
+          <div class="orders" :class="{ 'drawer-open': moreDecrees }">
             <div class="orders-bar">
               <div class="orders-bar-left">
                 <h2>{{ game.status === 'game_over' ? '终局' : '施政' }}</h2>
@@ -1093,15 +1357,6 @@ onUnmounted(() => {
             >
               <span>{{ clarification }}</span>
             </div>
-            <div
-              v-if="reply"
-              class="notice reply-box"
-              data-testid="civsim-answer"
-              role="status"
-            >
-              <div class="reply-text">{{ reply }}</div>
-              <button type="button" class="muted-link" @click="reply = ''">收起</button>
-            </div>
             <div v-if="busy && !openComposer" class="notice compact-notice" role="status">
               <span>{{ catalog.mode === 'model' ? '史官正在推演国势并执笔纪事…' : '正在结算国势…' }}</span>
             </div>
@@ -1155,12 +1410,12 @@ onUnmounted(() => {
               </div>
             </div>
 
-            <p v-else-if="!openComposer && !reply && !clarification && !lockedHint" class="guide">
+            <p v-else-if="!openComposer && !clarification && !lockedHint" class="guide">
               {{
                 game.status === 'game_over'
-                  ? '本局已收卷，可切换右上「国史」查阅完整兴衰编年。'
+                  ? '本局已收卷，可切换右上「史馆」查阅完整兴衰编年。'
                   : catalog.mode === 'model'
-                    ? '万相史官已就绪：可点选上方国策，或直接在底部万相框自由拟诏、输入「问史官：……」。'
+                    ? '万相史官已就绪：可点选上方国策，或直接在底部万相框语音/文字拟诏、「问史官：……」。'
                     : '点选推荐国策或展开「全部国策」可组合至多 3 项施政；也可在底部万相框直接下令。'
               }}
             </p>
@@ -1343,70 +1598,176 @@ onUnmounted(() => {
         @stage-decrees="stageFromTree"
       />
 
-      <!-- 2C. 国史编年视图（内部平滑滚动，外层页面不滚动） -->
-      <section v-else class="archive">
-        <div class="section-head archive-head">
-          <h2>国史实录</h2>
-          <div class="archive-head-right">
-            <small>共 {{ game.history.length }} 篇记事</small>
-            <button type="button" class="secondary compact-secondary" @click="activeTab = 'court'">
-              返回朝堂
-            </button>
-          </div>
-        </div>
-        <div class="archive-scroll">
-          <article
-            v-for="entry in entries"
-            :key="entry.turn"
-            class="archive-entry"
-          >
-            <div class="date">
-              {{ historicalYear(entry.year) }}
-              <small>
-                {{ entry.turn === 0 ? '开国' : '第 ' + entry.turn + ' 回合' }}
-                <template v-if="entry.years"> · 历 {{ entry.years }} 载</template>
-              </small>
-            </div>
-            <div class="archive-body">
-              <div class="archive-title-row">
-                <h3>{{ entry.turn === 0 ? '立国' : entry.decree }}</h3>
-                <div v-if="entry.outcomes?.length" class="outcome-seals">
-                  <span
-                    v-for="(out, idx) in entry.outcomes"
-                    :key="idx"
-                    class="outcome-seal"
-                    :class="'tier-' + out.tier"
-                  >
-                    {{ out.name }} <b>{{ out.tierLabel }}</b>
-                  </span>
-                </div>
-              </div>
-              <p>{{ entry.narrative }}</p>
-              <div v-if="entry.unlocks?.length" class="archive-unlocks">
+      <!-- 2C. 史馆双栏视图（左：高密度历朝实录 ｜ 右：随朝史官奏对席，全区框内滚动） -->
+      <section v-else class="archive" data-testid="civsim-archive-view">
+        <div class="archive-grid">
+          <div class="archive-main">
+            <div class="archive-toolbar">
+              <div class="domain-tabs" role="tablist" aria-label="史录筛选">
                 <button
-                  v-for="u in entry.unlocks"
-                  :key="u.id"
                   type="button"
-                  class="archive-unlock-pill"
-                  @click="openTechTree(u.targetNodeId)"
+                  role="tab"
+                  :aria-pressed="archiveFilter === 'all'"
+                  @click="archiveFilter = 'all'"
                 >
-                  ✦ {{ u.kindLabel }}：{{ u.name }}
+                  全部纪事 ({{ entries.length }})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  :aria-pressed="archiveFilter === 'major'"
+                  @click="archiveFilter = 'major'"
+                >
+                  重大变局
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  :aria-pressed="archiveFilter === 'unlocks'"
+                  @click="archiveFilter = 'unlocks'"
+                >
+                  天工突破
                 </button>
               </div>
-              <div v-if="entry.changes.length" class="archive-changes">
-                <span
-                  v-for="change in entry.changes"
-                  :key="change.id"
-                  class="archive-change-pill"
-                  :class="isGoodChange(change) ? 'pos' : 'neg'"
+              <div class="archive-head-right">
+                <button
+                  type="button"
+                  class="delta-expand-btn"
+                  @click="archiveShowDeltas = !archiveShowDeltas"
                 >
-                  {{ change.label }}
-                  <em>{{ valueText(change.before) }} → {{ valueText(change.after) }}{{ change.unit }}</em>
-                  <b>({{ changeText(change) }})</b>
-                </span>
+                  {{ archiveShowDeltas ? '隐藏数值条目' : '显示数值条目' }}
+                </button>
+                <button type="button" class="secondary compact-secondary" @click="activeTab = 'court'">
+                  返回朝堂
+                </button>
               </div>
             </div>
-          </article>
+            <div class="archive-scroll">
+              <p v-if="!filteredArchiveEntries.length" class="muted">
+                当前筛选下尚无对应史录。
+              </p>
+              <article
+                v-for="entry in filteredArchiveEntries"
+                :key="entry.turn"
+                class="archive-entry"
+              >
+                <div class="date">
+                  {{ historicalYear(entry.year) }}
+                  <small>
+                    {{ entry.turn === 0 ? '开国' : '第 ' + entry.turn + ' 回合' }}
+                    <template v-if="entry.years"> · 历 {{ entry.years }} 载</template>
+                  </small>
+                </div>
+                <div class="archive-body">
+                  <div class="archive-title-row">
+                    <h3>{{ entry.turn === 0 ? '立国' : entry.decree }}</h3>
+                    <div v-if="entry.outcomes?.length" class="outcome-seals">
+                      <span
+                        v-for="(out, idx) in entry.outcomes"
+                        :key="idx"
+                        class="outcome-seal"
+                        :class="'tier-' + out.tier"
+                      >
+                        {{ out.name }} <b>{{ out.tierLabel }}</b>
+                      </span>
+                    </div>
+                  </div>
+                  <p>{{ entry.narrative }}</p>
+                  <div v-if="entry.unlocks?.length" class="archive-unlocks">
+                    <button
+                      v-for="u in entry.unlocks"
+                      :key="u.id"
+                      type="button"
+                      class="archive-unlock-pill"
+                      @click="openTechTree(u.targetNodeId)"
+                    >
+                      ✦ {{ u.kindLabel }}：{{ u.name }}
+                    </button>
+                  </div>
+                  <div v-if="archiveShowDeltas && entry.changes.length" class="archive-changes">
+                    <span
+                      v-for="change in entry.changes"
+                      :key="change.id"
+                      class="archive-change-pill"
+                      :class="isGoodChange(change) ? 'pos' : 'neg'"
+                    >
+                      {{ change.label }}
+                      <em>{{ valueText(change.before) }} → {{ valueText(change.after) }}{{ change.unit }}</em>
+                      <b>({{ changeText(change) }})</b>
+                    </span>
+                  </div>
+                </div>
+              </article>
+            </div>
+          </div>
+
+          <aside class="historian-desk" data-testid="civsim-historian-desk">
+            <div class="section-head">
+              <h2>随朝史官奏对</h2>
+              <small>{{ catalog.mode === 'model' ? '万相智能史官' : '本机史馆检卷' }}</small>
+            </div>
+            <div class="historian-presets">
+              <button
+                v-for="preset in CONSULT_PRESETS"
+                :key="preset.text"
+                type="button"
+                class="historian-preset-btn"
+                :disabled="busy"
+                @click="askHistorian(preset.text)"
+              >
+                {{ preset.short }}
+              </button>
+            </div>
+            <form class="historian-form" @submit.prevent="askHistorian(historianDraft)">
+              <textarea
+                v-model="historianDraft"
+                data-testid="civsim-historian-input"
+                maxlength="500"
+                rows="2"
+                :disabled="busy"
+                placeholder="垂询历朝得失、粮储走势或指定回合…"
+                @keydown.enter.exact.prevent="askHistorian(historianDraft)"
+                @keydown.ctrl.enter.prevent="askHistorian(historianDraft)"
+                @keydown.meta.enter.prevent="askHistorian(historianDraft)"
+              />
+              <button
+                type="submit"
+                class="primary compact-primary"
+                data-testid="civsim-historian-submit"
+                :disabled="busy || !historianDraft.trim()"
+              >
+                {{ busy ? '检卷中…' : '问史' }}
+              </button>
+            </form>
+            <div v-if="busy" class="notice compact-notice" role="status">
+              <span>{{ catalog.mode === 'model' ? '史官正在检索历朝实录…' : '正在检索本局实录…' }}</span>
+            </div>
+            <div class="historian-thread">
+              <div v-if="!currentConsultLogs.length" class="historian-empty">
+                <p>
+                  点选上方题签或直接提问，史官将对照左栏全卷实录与当前国势作答，不会推进回合。
+                </p>
+                <p class="muted">
+                  亦可在底部万相框通过语音或文字输入「问史官：……」。
+                </p>
+              </div>
+              <article
+                v-for="item in currentConsultLogs"
+                :key="item.id"
+                class="consult-card"
+                data-testid="civsim-consult-card"
+              >
+                <header class="consult-card-head">
+                  <strong>{{ item.question }}</strong>
+                  <small>
+                    {{ historicalYear(item.year) }} · 第 {{ item.turn }} 回合
+                    <template v-if="item.source === 'model'"> · 史官研判</template>
+                  </small>
+                </header>
+                <p class="consult-card-body">{{ item.answer }}</p>
+              </article>
+            </div>
+          </aside>
         </div>
       </section>
     </section>

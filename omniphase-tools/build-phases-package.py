@@ -69,6 +69,24 @@ def runtime_files():
             yield "runtime/lib/python3.12/site-packages/" + record.as_posix(), file
 
 
+def engine_files():
+    """Yield relocated Python backend modules beneath engine/backend/."""
+    backend = ROOT / "backend"
+    for rel in (
+        "__init__.py",
+        "config.py",
+        "llm/__init__.py",
+        "llm/client.py",
+        "llm/intent_parser.py",
+        "llm/narrator.py",
+        "llm/task_splitter.py",
+    ):
+        yield "engine/backend/" + rel, backend / rel
+    for directory in ("singleplayer", "engine", "models", "templates", "memory"):
+        for file in (backend / directory).glob("*.py"):
+            yield "engine/backend/" + file.relative_to(backend).as_posix(), file
+
+
 def game_files():
     app = ROOT / "omniphase-app"
     for name in ("wanxiang-app.json", "package.json", "icon.svg"):
@@ -79,13 +97,7 @@ def game_files():
         if file.is_file():
             yield "app/" + file.relative_to(app).as_posix(), file
     yield "runtime/licenses/Vue-LICENSE", app / "node_modules/vue/LICENSE"
-    backend = ROOT / "backend"
-    for rel in ("__init__.py", "config.py", "llm/__init__.py", "llm/client.py", "llm/intent_parser.py",
-                "llm/narrator.py", "llm/task_splitter.py"):
-        yield "engine/backend/" + rel, backend / rel
-    for directory in ("singleplayer", "engine", "models", "templates", "memory"):
-        for file in (backend / directory).glob("*.py"):
-            yield "engine/backend/" + file.relative_to(backend).as_posix(), file
+    yield from engine_files()
 
 
 def build(output):

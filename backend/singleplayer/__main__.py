@@ -125,10 +125,12 @@ def main():
         help="Exit when the launching desktop closes its pipe",
     )
     opts = parser.parse_args()
-    token = os.environ.pop("CIVSIM_LOCAL_TOKEN", "")
+    wanxiang_token = os.environ.pop("WANXIANG_LOCAL_BACKEND_TOKEN", "").strip()
+    legacy_token = os.environ.pop("CIVSIM_LOCAL_TOKEN", "").strip()
+    token = wanxiang_token or legacy_token
     if len(token) < 32 or not token.isascii():
         parser.error(
-            "CIVSIM_LOCAL_TOKEN must be a private random token of at least 32 ASCII characters."
+            "WANXIANG_LOCAL_BACKEND_TOKEN (or CIVSIM_LOCAL_TOKEN) must be a private random token of at least 32 ASCII characters."
         )
     os.umask(0o077)
     # Upstream API errors may echo a submitted decree or credential details.
@@ -163,7 +165,12 @@ def main():
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen()
-        print(json.dumps({"port": listener.getsockname()[1]}), flush=True)
+        print(
+            json.dumps(
+                {"protocol": 1, "port": listener.getsockname()[1], "ready": True}
+            ),
+            flush=True,
+        )
         server.run(sockets=[listener])
 
 

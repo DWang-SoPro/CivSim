@@ -2,12 +2,75 @@
   "schemaVersion": 2,
   "id": "civsim",
   "name": "文明灵",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "entry": "index.html",
   "pageContext": true,
   "armoryId": "research",
   "heading": "文明灵",
   "description": "选择古代文明，发布政令，读国史与民生变化，随时继续本机的对局。",
   "actionLabel": "进入文明灵",
-  "icon": "icon.svg"
+  "icon": "icon.svg",
+  "slots": [
+    "simulation.interpret@1",
+    "simulation.narrate@1"
+  ],
+  "bridge": {
+    "input": true,
+    "slots": true
+  },
+  "composer": {
+    "voiceInput": true
+  },
+  "routing": {
+    "aliases": [
+      "CivSim",
+      "历史推演",
+      "治国推演",
+      "王朝推演"
+    ],
+    "keywords": [
+      "文明演化",
+      "历史模拟",
+      "古代政令",
+      "史官记事",
+      "国势推演",
+      "天工图谱"
+    ],
+    "examples": [
+      "打开文明灵继续本机存档",
+      "在文明灵从西周开局推演",
+      "问史官当前国势有何隐忧与建议"
+    ]
+  },
+  "localBackend": {
+    "protocol": 1,
+    "mutatingActions": [
+      "new",
+      "turn",
+      "delete"
+    ],
+    "platforms": {
+      "darwin-arm64": {
+        "urls": [
+          "https://43.142.4.194/omniagent/beta/darwin/arm64/phases/civsim/1.4.0/civsim-backend-1.4.0-darwin-arm64.zip"
+        ],
+        "sha256": "3b66b4a537efa3a0a1ca64a5bc7d79cf23f2c07825cdb8ab947afc59c56912bc",
+        "treeSha256": "885c508d10dde62ba56646af6ba52e0e555962b5a3aab8dde4c680edab8762c4",
+        "bytes": 15673137,
+        "maxUnpackedBytes": 67108864,
+        "executable": "runtime/bin/python3.12",
+        "workingDir": "engine",
+        "args": [
+          "-E",
+          "-s",
+          "-B",
+          "-m",
+          "backend.singleplayer",
+          "--database",
+          "${DATA_DIR}/campaigns/${PROJECT_HASH}.sqlite3",
+          "--watch-stdin"
+        ]
+      }
+    }
+  }
 }

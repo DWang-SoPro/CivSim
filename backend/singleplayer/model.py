@@ -80,6 +80,8 @@ class HostModelBridge:
     url: str
     token: str = field(repr=False)
     slots_url: str = ""
+    status_url: str = ""
+    chat_completions: bool = True
 
     @classmethod
     def from_environment(cls) -> HostModelBridge | None:
@@ -87,17 +89,53 @@ class HostModelBridge:
             # Explicit CIVSIM_MODEL_MODE=offline or enabled overrides host auto-bridge
             if os.getenv("CIVSIM_MODEL_MODE") == "offline":
                 return None
-        url = validate_loopback_http_url(os.getenv("CIVSIM_HOST_MODEL_URL", ""))
-        token = os.environ.pop("CIVSIM_HOST_MODEL_TOKEN", "").strip()
-        slots_url = validate_loopback_http_url(os.getenv("CIVSIM_HOST_SLOTS_URL", ""))
-        if not url or len(token) < 32 or not token.isascii():
+        wx_status_url = validate_loopback_http_url(
+            os.getenv("WANXIANG_HOST_STATUS_URL", "")
+        )
+        wx_slots_url = validate_loopback_http_url(
+            os.getenv("WANXIANG_HOST_SLOTS_URL", "")
+        )
+        wx_token = os.environ.pop("WANXIANG_HOST_SLOTS_TOKEN", "").strip()
+        legacy_url = validate_loopback_http_url(os.getenv("CIVSIM_HOST_MODEL_URL", ""))
+        legacy_slots_url = validate_loopback_http_url(
+            os.getenv("CIVSIM_HOST_SLOTS_URL", "")
+        )
+        legacy_token = os.environ.pop("CIVSIM_HOST_MODEL_TOKEN", "").strip()
+        if (wx_slots_url or wx_status_url) and len(wx_token) >= 32 and wx_token.isascii():
+            base_url = (
+                legacy_url
+                or (
+                    wx_slots_url[:-6]
+                    if wx_slots_url.endswith("/slots")
+                    else wx_slots_url
+                )
+                or (
+                    wx_status_url[:-7]
+                    if wx_status_url.endswith("/status")
+                    else wx_status_url
+                )
+            )
+            return cls(
+                url=base_url,
+                token=wx_token,
+                slots_url=wx_slots_url or legacy_slots_url,
+                status_url=wx_status_url or f"{base_url}/status",
+                chat_completions=bool(legacy_url),
+            )
+        if not legacy_url or len(legacy_token) < 32 or not legacy_token.isascii():
             return None
-        return cls(url=url, token=token, slots_url=slots_url)
+        return cls(
+            url=legacy_url,
+            token=legacy_token,
+            slots_url=legacy_slots_url,
+            status_url=f"{legacy_url}/status",
+            chat_completions=True,
+        )
 
     def probe(self) -> ModelOptions | None:
         """Query whether the host currently has an active, authenticated model."""
         req = urllib.request.Request(
-            f"{self.url}/status",
+            self.status_url or f"{self.url}/status",
             headers={"Authorization": f"Bearer {self.token}"},
         )
         try:
@@ -111,6 +149,8 @@ class HostModelBridge:
             return None
         model_name = str(data.get("model") or "wanxiang").strip()[:128] or "wanxiang"
         slots_enabled = bool(data.get("slots")) and bool(self.slots_url)
+        if not slots_enabled and not self.chat_completions:
+            return None
         return ModelOptions(
             name=model_name,
             url=self.url,
