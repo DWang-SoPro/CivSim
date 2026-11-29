@@ -103,25 +103,71 @@ h3 {
   background: linear-gradient(108deg, #faf6ea 0%, #f3eddb 76%, #f5eddf 100%);
 }
 
-/* 顶栏（紧凑固定高度） */
+/* 顶栏（对局内与朝堂标题合一，紧凑单行） */
 .mast {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 46px;
-  padding: 6px clamp(16px, 3vw, 42px);
+  min-height: 44px;
+  padding: 5px clamp(16px, 3vw, 42px);
   border-bottom: 1px solid #bdad92;
   background: #f3ecdc;
+}
+
+.mast.in-game {
+  border-bottom: 2px solid #b6a488;
+  padding-block: 5px;
+}
+
+.mast-dynasty {
+  display: flex;
+  align-items: center;
+  gap: 8px 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.mast-emblem {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+}
+
+.mast-game-title {
+  font-size: clamp(17px, 1.55vw, 22px);
+  letter-spacing: 0.06em;
+  line-height: 1.15;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.turn-seal.compact-seal {
+  padding: 1px 8px;
+  gap: 5px;
+  font-size: 11px;
+}
+
+.turn-seal.compact-seal strong {
+  font-size: 16px;
+}
+
+.mast-sub {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mast-right {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   justify-content: flex-end;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .identity {
@@ -628,12 +674,10 @@ h3 {
 .court-left {
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 10px;
   min-height: 0;
-  padding-bottom: max(64px, calc(var(--wanxiang-composer-inset, 74px) - 10px));
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  padding-bottom: max(76px, var(--wanxiang-composer-inset, 79px));
+  overflow: hidden;
   padding-right: 2px;
 }
 
@@ -650,19 +694,81 @@ h3 {
   white-space: nowrap;
 }
 
-/* 史官记事与结算看板 */
+/* 史官书卷主舞台（常态撑满左栏，展开全部国策时自动退居紧凑态） */
 .chronicle {
-  flex: 0 1 auto;
-  min-height: 0;
+  flex: 1 1 0;
+  min-height: 180px;
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding: 11px 15px;
-  background: #ebe2cc;
-  border: 1px solid #cec0a1;
-  border-left: 3px solid #a77c48;
-  border-radius: 3px;
+  gap: 10px;
+  padding: 14px 18px 12px;
+  background: linear-gradient(180deg, #efe7d2 0%, #eae0c8 100%);
+  border: 1px solid #cbbba0;
+  border-left: 4px solid #9e703b;
+  border-radius: 4px;
+  box-shadow: inset 0 1px 0 rgba(255, 252, 242, 0.65);
   overflow: hidden;
+}
+
+.chronicle.condensed {
+  flex: 0 0 auto;
+  min-height: 0;
+  gap: 6px;
+  padding: 9px 14px;
+}
+
+.chronicle-head {
+  flex: 0 0 auto;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #d2c3a4;
+}
+
+.chronicle-head h2 {
+  font-size: 18.5px;
+  letter-spacing: 0.08em;
+  color: #1e2d25;
+}
+
+.chronicle-meta-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.chronicle-archive-link {
+  border: 0;
+  background: none;
+  font-size: 11.5px;
+  color: var(--seal);
+  font-weight: 600;
+  padding: 1px 4px;
+}
+
+.chronicle-archive-link:hover {
+  text-decoration: underline;
+}
+
+.chronicle-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 4px;
+}
+
+.chronicle.condensed .chronicle-scroll {
+  flex: 0 0 auto;
+  overflow: hidden;
+  gap: 0;
+}
+
+.current-era-block {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
 }
 
 .chronicle-title-group {
@@ -741,24 +847,85 @@ h3 {
 }
 
 .narrative {
-  font: 500 15.5px/1.68 var(--serif);
+  font: 500 17.5px/1.86 var(--serif);
+  color: #1d2922;
+  letter-spacing: 0.02em;
   white-space: pre-line;
   overflow-wrap: anywhere;
-  max-height: 118px;
-  overflow-y: auto;
-  padding-right: 4px;
 }
 
 .chronicle.condensed .narrative {
-  max-height: 62px;
+  font-size: 14.5px;
+  line-height: 1.55;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
-/* 本轮国势变动结构化卡片面板 */
+.prior-eras,
+.founding-epigraph {
+  padding-top: 10px;
+  border-top: 1px dashed #c8b899;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.prior-eras-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: #736347;
+  letter-spacing: 0.06em;
+}
+
+.prior-eras-head small {
+  font-weight: 400;
+  color: #82745a;
+}
+
+.prior-era-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 10px;
+  border-left: 2px solid #d2c3a4;
+}
+
+.prior-era-meta {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11.5px;
+  color: #74664b;
+}
+
+.prior-era-meta em {
+  font-style: normal;
+  font-weight: 600;
+  color: #5b4c35;
+}
+
+.prior-era-item p,
+.founding-epigraph p {
+  font: 14.5px/1.7 var(--serif);
+  color: #515648;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+/* 本轮国势变动结构化卡片面板（贴随书卷下沿） */
 .delta-board {
+  flex: 0 0 auto;
+  margin-top: auto;
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding-top: 6px;
+  padding-top: 8px;
   border-top: 1px dashed #c8b99a;
   min-height: 0;
 }
@@ -812,8 +979,15 @@ h3 {
   padding-right: 2px;
 }
 
-.changes.expanded {
-  max-height: 168px;
+.changes.compact-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 5px;
+}
+
+.changes.expanded,
+.changes.detail-grid {
+  max-height: 146px;
   overflow-y: auto;
 }
 
@@ -827,6 +1001,25 @@ h3 {
   background: var(--paper-card);
   border: 1px solid var(--line);
   font-variant-numeric: tabular-nums;
+}
+
+.delta-card.compact {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 5px;
+  padding: 2px 8px;
+}
+
+.delta-card.compact .delta-card-top {
+  gap: 5px;
+}
+
+.delta-card.compact .delta-name {
+  font-size: 11.5px;
+}
+
+.delta-card.compact .delta-badge {
+  font-size: 11.5px;
 }
 
 .delta-card.pos {
@@ -899,12 +1092,18 @@ h3 {
 
 /* 施政与国策谱工作台 */
 .orders {
-  flex: 1 1 0;
+  flex: 0 0 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 7px;
+  padding-top: 2px;
   overflow: hidden;
+}
+
+.orders.drawer-open {
+  flex: 1 1 0;
+  min-height: 180px;
 }
 
 .orders-bar {
@@ -1165,27 +1364,98 @@ h3 {
 }
 
 .reply-box {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   min-height: 0;
-  max-height: 96px;
   display: flex;
-  align-items: flex-start;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 13px;
+  margin: 0;
+  background: #f7f2e4;
+  border: 1px solid #c6d0c4;
+  border-left: 3px solid var(--pine);
+  border-radius: 3px;
+}
+
+.reply-head {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.reply-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.reply-title strong {
+  font: 700 12.5px var(--serif);
+  color: var(--pine);
+  white-space: nowrap;
+}
+
+.reply-title small {
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.reply-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .reply-text {
-  flex: 1 1 auto;
-  max-height: 82px;
-  overflow-y: auto;
+  font: 15px/1.76 var(--serif);
+  color: #24352d;
   white-space: pre-line;
-  padding-right: 4px;
+  overflow-wrap: anywhere;
 }
 
 .notice.error {
   background: #f4e4d8;
   border-color: #a46441;
+}
+
+.engine-progress {
+  display: grid;
+  gap: 6px;
+}
+
+.engine-progress-track {
+  position: relative;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(60, 110, 87, 0.16);
+  overflow: hidden;
+}
+
+.engine-progress-fill {
+  height: 100%;
+  background: var(--pine);
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+
+.engine-progress-fill.indeterminate {
+  width: 36%;
+  animation: engine-progress-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes engine-progress-slide {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
 }
 
 /* ==================== 右栏：国势原位涨跌仪表盘 ==================== */
@@ -1198,7 +1468,7 @@ h3 {
   min-height: 0;
   overflow-y: auto;
   padding-right: 2px;
-  padding-bottom: max(64px, calc(var(--wanxiang-composer-inset, 74px) - 10px));
+  padding-bottom: max(76px, var(--wanxiang-composer-inset, 79px));
 }
 
 .stat-cards {
@@ -1563,45 +1833,66 @@ h3 {
   }
 }
 
-/* ==================== 2B、国史实录视图（框内独立滚动） ==================== */
+/* ==================== 2B、史馆双栏视图（左：高密度实录 ｜ 右：史官奏对席） ==================== */
 .archive {
   flex: 1 1 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding-top: 10px;
+  padding-top: 4px;
   overflow: hidden;
 }
 
-.archive-head {
+.archive-grid {
+  flex: 1 1 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(300px, 0.95fr);
+  gap: clamp(16px, 2.2vw, 26px);
+  overflow: hidden;
+}
+
+.archive-main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.archive-toolbar {
   flex: 0 0 auto;
-  padding-bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 7px;
   border-bottom: 1px solid var(--line);
 }
 
 .archive-head-right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .archive-scroll {
   flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
-  padding: 0 6px max(66px, calc(var(--wanxiang-composer-inset, 74px) - 8px)) 0;
+  padding: 2px 6px max(78px, var(--wanxiang-composer-inset, 79px)) 0;
 }
 
 .archive-entry {
   display: grid;
-  grid-template-columns: minmax(112px, 15%) 1fr;
-  gap: 16px;
-  padding: 14px 0;
+  grid-template-columns: minmax(96px, 14%) 1fr;
+  gap: 12px;
+  padding: 9px 0;
   border-bottom: 1px solid var(--line);
 }
 
 .date {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 650;
   color: #795a3b;
 }
@@ -1609,7 +1900,7 @@ h3 {
 .date small {
   display: block;
   margin-top: 2px;
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--muted);
   font-weight: normal;
 }
@@ -1617,7 +1908,7 @@ h3 {
 .archive-body {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -1625,15 +1916,15 @@ h3 {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
 }
 
 .archive-entry h3 {
-  font-size: 17px;
+  font-size: 15.5px;
 }
 
 .archive-entry p {
-  font: 15px/1.72 var(--serif);
+  font: 14.5px/1.64 var(--serif);
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
@@ -1641,19 +1932,131 @@ h3 {
 .archive-changes {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 4px;
 }
 
 .archive-change-pill {
   display: inline-flex;
   align-items: baseline;
-  gap: 4px;
-  font-size: 11.5px;
-  padding: 2px 7px;
+  gap: 3px;
+  font-size: 11px;
+  padding: 1px 6px;
   border-radius: 2px;
   border: 1px solid var(--line);
   background: var(--paper-card);
   font-variant-numeric: tabular-nums;
+}
+
+/* 右栏：随朝史官奏对席 */
+.historian-desk {
+  border-left: 1px solid var(--line);
+  padding-left: clamp(14px, 2vw, 22px);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.historian-presets {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.historian-preset-btn {
+  border: 1px solid #bfb296;
+  background: #faf5e8;
+  border-radius: 3px;
+  padding: 2px 8px;
+  font-size: 11.5px;
+}
+
+.historian-preset-btn:hover:not(:disabled) {
+  background: #e9dfc9;
+  border-color: #8f7e60;
+}
+
+.historian-form {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.historian-form textarea {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  max-height: 82px;
+  padding: 6px 9px;
+  border: 1px solid #b4a88c;
+  border-radius: 3px;
+  background: #fffcf3;
+  color: var(--ink);
+  resize: none;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.historian-thread {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 3px max(78px, var(--wanxiang-composer-inset, 79px)) 0;
+}
+
+.historian-empty {
+  padding: 10px 12px;
+  border: 1px dashed #c8b99a;
+  border-radius: 3px;
+  background: #f3ecda;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.historian-empty .muted {
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+
+.consult-card {
+  padding: 9px 11px;
+  border: 1px solid #cec0a1;
+  border-left: 3px solid var(--pine);
+  border-radius: 3px;
+  background: #faf5e8;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.consult-card-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 4px;
+  border-bottom: 1px dashed #d6c8ad;
+}
+
+.consult-card-head strong {
+  font-size: 12.5px;
+  color: var(--pine);
+}
+
+.consult-card-head small {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.consult-card-body {
+  font: 14px/1.66 var(--serif);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 
 .archive-change-pill em {
@@ -1679,57 +2082,80 @@ h3 {
   color: var(--neg-ink);
 }
 
-/* 矮视口（如 1200x700 最小窗口）紧凑档位，确保右侧国势与五维底蕴全量一屏直出 */
-@media (max-height: 750px) {
-  .court {
-    padding-top: 6px;
-    padding-bottom: 10px;
+/* 矮视口（如 1200x700 最小窗口）紧凑档位，确保右侧国势与五维底蕴全量一屏直出且底部无遮挡 */
+@media (max-height: 760px) {
+  .mast.in-game {
+    min-height: 38px;
+    padding-top: 3px;
+    padding-bottom: 3px;
   }
-  .court-title {
-    padding-bottom: 5px;
+  .court {
+    padding-top: 4px;
+    padding-bottom: 8px;
   }
   .court-grid {
-    padding-top: 7px;
+    padding-top: 6px;
   }
   .state {
-    gap: 6px;
-    padding-bottom: 56px;
+    gap: 5px;
+    padding-bottom: max(76px, var(--wanxiang-composer-inset, 79px));
   }
   .stat-cards {
-    gap: 5px;
+    gap: 4px;
   }
   .stat-card {
-    padding: 5px 8px 4px;
+    padding: 4px 7px 3px;
     gap: 2px;
   }
   .deep-panel {
-    gap: 5px;
-    padding-top: 6px;
+    gap: 4px;
+    padding-top: 5px;
   }
   .ind-grid {
-    gap: 4px 7px;
+    gap: 3px 6px;
   }
   .ind-cell {
-    padding: 3px 6px;
+    padding: 2px 6px;
     gap: 2px;
   }
   .struct-section {
-    gap: 4px;
+    gap: 3px;
     padding-top: 4px;
   }
   .chronicle {
-    padding: 8px 12px;
-    gap: 5px;
+    padding: 10px 14px 9px;
+    gap: 7px;
+  }
+  .chronicle-head h2 {
+    font-size: 16.5px;
+  }
+  .narrative {
+    font-size: 16px;
+    line-height: 1.74;
+  }
+  .prior-era-item p,
+  .founding-epigraph p {
+    font-size: 13.5px;
+    line-height: 1.6;
+  }
+  .diorama-card {
+    padding: 4px 8px;
+    gap: 2px;
+  }
+  .diorama-svg {
+    max-height: 44px;
   }
 }
 
 /* 窄视口自适应（仍维持一屏锁定、内部区域滚动） */
 @media (max-width: 860px) {
-  .identity > span {
+  .identity > span,
+  .mast-sub {
     display: none;
   }
-  .court-grid {
-    grid-template-columns: minmax(0, 1.15fr) minmax(280px, 0.95fr);
+  .court-grid,
+  .archive-grid {
+    grid-template-columns: minmax(0, 1.15fr) minmax(260px, 0.95fr);
   }
   .atlas-hero {
     flex-basis: 140px;
@@ -1831,16 +2257,9 @@ h3 {
   color: #fff9f2;
 }
 
-@media (max-height: 750px) {
+@media (max-height: 760px) {
   .unlock-chip {
     padding: 3px 8px 3px 5px;
     gap: 6px;
-  }
-  .diorama-card {
-    padding: 5px 8px;
-    gap: 3px;
-  }
-  .diorama-svg {
-    max-height: 58px;
   }
 }

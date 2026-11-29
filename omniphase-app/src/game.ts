@@ -207,9 +207,33 @@ export type Action =
   | 'consult'
   | 'mode'
 
+export type LocalBackendState =
+  | 'idle'
+  | 'preparing'
+  | 'downloading'
+  | 'verifying'
+  | 'ready'
+  | 'unsupported_platform'
+  | 'unavailable'
+
+export interface LocalBackendStatus {
+  state: LocalBackendState
+  received?: number
+  total?: number
+}
+
+export interface LocalBackendBridge {
+  status: () => Promise<LocalBackendStatus>
+  ensureReady: () => Promise<LocalBackendStatus>
+  retryDownload: () => Promise<LocalBackendStatus>
+  invoke: (action: string, payload: unknown) => Promise<unknown>
+  onStatusChange: (listener: (status: LocalBackendStatus) => void) => () => void
+}
+
 declare global {
   interface Window {
     wanxiang?: {
+      localBackend?: LocalBackendBridge
       gameRequest?: (
         action: Action,
         payload: Record<string, unknown>
@@ -222,14 +246,51 @@ declare global {
   }
 }
 
+export function hasLocalBackend(): boolean {
+  return typeof window.wanxiang?.localBackend?.invoke === 'function'
+}
+
+export function hasGameBridge(): boolean {
+  return hasLocalBackend() || typeof window.wanxiang?.gameRequest === 'function'
+}
+
+export async function getBackendStatus(): Promise<LocalBackendStatus | null> {
+  const fn = window.wanxiang?.localBackend?.status
+  if (typeof fn !== 'function') return null
+  return fn()
+}
+
+export async function ensureBackendReady(): Promise<LocalBackendStatus | null> {
+  const fn = window.wanxiang?.localBackend?.ensureReady
+  if (typeof fn !== 'function') return null
+  return fn()
+}
+
+export async function retryBackendDownload(): Promise<LocalBackendStatus | null> {
+  const fn = window.wanxiang?.localBackend?.retryDownload
+  if (typeof fn === 'function') return fn()
+  return ensureBackendReady()
+}
+
+export function subscribeBackendStatus(
+  listener: (status: LocalBackendStatus) => void
+): () => void {
+  const subscribe = window.wanxiang?.localBackend?.onStatusChange
+  if (typeof subscribe !== 'function') return () => {}
+  return subscribe(listener)
+}
+
 export function request<T>(
   action: Action,
   payload: Record<string, unknown> = {}
 ): Promise<T> {
-  if (!window.wanxiang?.gameRequest) {
-    return Promise.reject(new Error('请在万相内打开已安装的文明灵。'))
+  if (window.wanxiang?.localBackend?.invoke) {
+    return window.wanxiang.localBackend.invoke(action, payload) as Promise<T>
   }
-  return window.wanxiang.gameRequest(action, payload) as Promise<T>
+  if (window.wanxiang?.gameRequest) {
+    return window.wanxiang.gameRequest(action, payload) as Promise<T>
+  }
+  return Promise.reject(new Error('当前未连接万相本机游戏服务。'))
 }
 
 export function requestId() {
